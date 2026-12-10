@@ -112,7 +112,7 @@ footer .wrap { font-size: .8rem; color: var(--muted); }
 /* Article figures and measured comparisons */
 .hero h1 { max-width: 12ch; font-size: clamp(3.35rem, 5.9vw, 5.8rem); line-height: .99; }
 .project-name { margin: 1.35rem 0 0; font-weight: 680; }
-.byline { margin: .2rem 0; }
+.byline { display: flex; flex-wrap: wrap; gap: .2rem 1rem; margin: .2rem 0; padding: 0; list-style: none; }
 .round { margin: 0; padding: clamp(20px, 3.3vw, 44px); background: #183a32; color: #f6f7eb; border-radius: 6px; }
 .round .eyebrow { color: #c0d6be; }
 .round h2 { margin: .2em 0; font-size: clamp(2.2rem, 3.2vw, 3.1rem); line-height: 1.1; letter-spacing: -.04em; }
