@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#f8f6ef">
+  <meta name="description" content="How draft depth and GPU handoffs affect speculative decoding. A systems project from IIIT Hyderabad.">
+  <title>Anytime Outcome-Cache Construction · IIIT Hyderabad</title>
+  <link rel="stylesheet" href="site.css">
+  <script defer src="depth.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to project</a>
+<header><div class="wrap mast">
+  <a class="brand" href="#main"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span> IIIT Hyderabad</a>
+  <nav aria-label="Page navigation"><a href="#approach">Approach</a><a href="#results">Results</a><a href="#materials">Materials</a></nav>
+</div></header>
+<main id="main">
+<section class="wrap hero" aria-labelledby="title">
+  <div>
+    <p class="eyebrow accent">Programming AI Accelerators · Team 07</p>
+    <h1 id="title">Anytime<br>Outcome-Cache<br><em>Construction</em></h1>
+    <p class="lead">Where should a small language model spend its next draft step while a larger model checks its work?</p>
+    <p class="byline">Ishaan Romil · Vishal Rao · Eshaan Sharma</p>
+    <div class="actions"><a class="button primary" href="https://drive.google.com/file/d/1KavUMNbaD-dGsF8CkVTmMkrQOpXAWzd7/view?usp=sharing">Full presentation <span aria-hidden="true">↗</span></a><a class="button" href="https://github.com/i-am-space/AnytimeOutcome">View code <span aria-hidden="true">↗</span></a></div>
+  </div>
+  <figure class="explorer" aria-labelledby="figure-title">
+    <figcaption><p class="eyebrow">Draft allocation</p><h2 id="figure-title">Where the draft goes</h2></figcaption>
+    <p>Each column shows how many steps the drafter prepares if the target accepts that many tokens.</p>
+    <div class="controls" role="group" aria-label="Compare depth policies" hidden>
+      <button type="button" data-policy="weighted" aria-pressed="true">Weighted</button>
+      <button type="button" data-policy="uniform" aria-pressed="false">Uniform</button>
+      <button type="button" data-policy="complete" aria-pressed="false">Complete</button>
+    </div>
+    <p class="eyebrow chart-label">Continuation depth</p>
+    <div id="columns" class="columns" aria-hidden="true">
+      <div style="--d:3"><b>3</b><i></i><small>0</small></div><div style="--d:3"><b>3</b><i></i><small>1</small></div>
+      <div style="--d:6"><b>6</b><i></i><small>2</small></div><div style="--d:7"><b>7</b><i></i><small>3</small></div>
+      <div style="--d:7"><b>7</b><i></i><small>4</small></div><div style="--d:7"><b>7</b><i></i><small>5</small></div>
+      <div style="--d:4"><b>4</b><i></i><small>6</small></div><div style="--d:3"><b>3</b><i></i><small>7</small></div>
+    </div>
+    <p class="axis">Tokens accepted by the target</p>
+    <div class="chart-foot" aria-live="polite"><span class="sr" id="depth-text">Position-weighted depths from positions zero to seven are 3, 3, 6, 7, 7, 7, 4, 3.</span><strong id="rows">120 draft rows</strong><span id="effect">3.6% lower latency</span></div>
+    <p class="chart-note">Three recovery candidates per position. Latency is relative to complete SSD.</p>
+  </figure>
+</section>
+<section class="band"><div class="wrap findings" aria-label="Key results">
+  <div><strong>3.6<span>%</span></strong><p>lower latency with position-weighted depths</p></div>
+  <div><strong>50 <span>ms</span></strong><p>less target wait with a token-only handoff</p></div>
+  <div><strong>0 <span>/ 167</span></strong><p>tuned rounds with an unfinished draft tail in our trace</p></div>
+</div></section>
+<section class="wrap chapter" id="approach">
+  <div class="section-title"><p class="eyebrow accent">The approach</p><h2>What is the target waiting for?</h2></div>
+  <div class="copy">
+    <p>In speculative decoding, a small model proposes a run of tokens. A larger target checks them in one pass and keeps the matching prefix. <em>Speculative Speculative Decoding</em> (SSD) gives the drafter a second GPU. While the target verifies one round, the drafter prepares continuations for several possible outcomes of that round. A cache hit means the next draft is already underway.</p>
+    <p>In an early trace, five of seven draft steps were ready in <strong>155 of 166 cache-hit rounds</strong> when the target asked. Could handing over those five save time? We also tested two other ways to shorten the wait: spending more draft steps at common acceptance positions and transferring fewer bytes between GPUs.</p>
+    <aside class="setup"><h3>Experimental setup</h3><p>Qwen3-8B target and Qwen3-0.6B drafter on two NVIDIA L40S GPUs connected over PCIe. We decoded one request at a time, checked outputs against a shared greedy reference, and timed each request from prompt processing through the final GPU wait.</p></aside>
+  </div>
+</section>
+<section class="wrap chapter" id="results">
+  <div class="section-title"><p class="eyebrow accent">The results</p><h2>Three changes to the handoff</h2></div>
+  <div class="copy">
+    <h3>Hand over a prefix early</h3>
+    <p>On 75 chat, code, and document prompts over five paired rounds, complete SSD took <strong>2.204 s</strong> per request. Waiting for the current draft step before handing over took 2.224 s. Copying a stable prefix while the drafter continued took 2.223 s. At the tuned depth of seven, drafting and verification each took about 27.5 ms per round. The readiness checks added overhead even when the draft had already finished.</p>
+    <h3>Spend depth where verification usually stops</h3>
+    <p>We used acceptance counts from tuning prompts to assign depths from three to seven. That cut the draft budget from 168 to 120 rows. Across 15 comparison prompts and five paired rounds, target wait fell from <strong>428 to 333 ms</strong> while the target still committed about 3.9 tokens per verification. Reversing the allocation increased latency by 8.6% with the same budget.</p>
+    <figure class="result-figure"><a href="figures/depth-allocation.png"><img src="figures/depth-allocation.png" width="1512" height="657" alt="Mean request latency in seconds: weighted 2.126, complete 2.205, ranked 2.291, uniform 2.320, reversed 2.395."></a><figcaption>Fixed 256-token outputs. Complete SSD uses 168 draft rows. Each alternative uses 120.</figcaption></figure>
+    <h3>Send only what the target uses</h3>
+    <p>Greedy verification compares proposed token IDs with the target’s choices. Dropping the drafter’s full vocabulary scores from the transfer cut target wait from 387 to 337 ms. On 15 reused prompts, mean latency fell <strong>2.66%</strong> for fixed 256-token outputs and <strong>2.94%</strong> when generation could stop naturally. The output tokens still matched the reference.</p>
+    <aside class="takeaway"><h3>What we learned</h3><p>A partial draft helps when the target would otherwise have to wait for the rest. On this GPU pair, the gains came from keeping longer continuations at useful positions and sending fewer bytes. Each gain was measured separately and fell short of our 10% goal. Testing both changes together on fresh prompts is the next experiment.</p></aside>
+  </div>
+</section>
+<section class="wrap chapter" id="materials">
+  <div class="section-title"><p class="eyebrow accent">Project materials</p><h2>Slides and code</h2></div>
+  <ul class="resources">
+    <li class="deck">
+      <a href="https://drive.google.com/file/d/1Oz_U6-MzehHflTRlnGhooF4jLBW74QR4/view?usp=sharing"><strong>Evaluation 1 · Experimental plan</strong><span>Drive ↗</span></a>
+      <a class="file" aria-label="Download Evaluation 1 as PDF" href="slides/evaluation-1.pdf" download>PDF ↓</a>
+    </li>
+    <li class="deck">
+      <a href="https://docs.google.com/presentation/d/1sYRrpCzmcHtv7fvYERFJUvGyKVy0tqQF/edit?usp=sharing&amp;ouid=115690079878950952109&amp;rtpof=true&amp;sd=true"><strong>Evaluation 2 · Implementation and initial results</strong><span>Slides ↗</span></a>
+      <a class="file" aria-label="Download Evaluation 2 as PowerPoint" href="slides/evaluation-2.pptx" download>PPTX ↓</a>
+    </li>
+    <li class="deck">
+      <a href="https://drive.google.com/file/d/1KavUMNbaD-dGsF8CkVTmMkrQOpXAWzd7/view?usp=sharing"><strong>Evaluation 3 · Final presentation</strong><span>Drive ↗</span></a>
+      <a class="file" aria-label="Download Evaluation 3 as PDF" href="slides/final-evaluation.pdf" download>PDF ↓</a>
+    </li>
+    <li><a href="https://github.com/i-am-space/AnytimeOutcome"><strong>Source code</strong><span>GitHub ↗</span></a></li>
+    <li><a href="https://github.com/i-am-space/AnytimeOutcome/blob/main/profiling/README.md"><strong>Run the benchmarks</strong><span>Guide ↗</span></a></li>
+  </ul>
+</section>
+</main>
+<footer><div class="wrap">IIIT Hyderabad <span>Programming AI Accelerators · December 2026</span></div></footer>
+</body>
+</html>
