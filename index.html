@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#f8f6ef">
-  <meta name="description" content="How draft depth and GPU handoffs affect speculative decoding. A systems project from IIIT Hyderabad.">
-  <title>Anytime Outcome-Cache Construction · IIIT Hyderabad</title>
+  <meta name="description" content="Two GPUs, seven draft steps, and a surprising slowdown. What our speculative decoding experiments taught us about making a language model respond faster.">
+  <title>When two GPUs finish at the same time · Anytime Outcome-Cache Construction</title>
   <link rel="stylesheet" href="site.css">
   <script defer src="depth.js"></script>
 </head>
@@ -13,20 +13,64 @@
 <a class="skip" href="#main">Skip to project</a>
 <header><div class="wrap mast">
   <a class="brand" href="#main"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span> IIIT Hyderabad</a>
-  <nav aria-label="Page navigation"><a href="#approach">Approach</a><a href="#results">Results</a><a href="#materials">Materials</a></nav>
+  <nav aria-label="Page navigation"><a href="#approach">The experiment</a><a href="#results">Results</a><a href="#materials">Materials</a></nav>
 </div></header>
 <main id="main">
 <section class="wrap hero" aria-labelledby="title">
   <div>
     <p class="eyebrow accent">Programming AI Accelerators · Team 07</p>
-    <h1 id="title">Anytime<br>Outcome-Cache<br><em>Construction</em></h1>
-    <p class="lead">Where should a small language model spend its next draft step while a larger model checks its work?</p>
+    <h1 id="title">When two GPUs finish <em>at the same time</em></h1>
+    <p class="lead">Our first GPU trace showed a language model waiting for a draft that was mostly written. Handing it over early cost us 0.9% on the tuned system. Choosing where to draft deeply cut request time by 3.6%.</p>
+    <p class="project-name">Anytime Outcome-Cache Construction</p>
     <p class="byline">Ishaan Romil · Vishal Rao · Eshaan Sharma</p>
     <div class="actions"><a class="button primary" href="https://drive.google.com/file/d/1KavUMNbaD-dGsF8CkVTmMkrQOpXAWzd7/view?usp=sharing">Full presentation <span aria-hidden="true">↗</span></a><a class="button" href="https://github.com/i-am-space/AnytimeOutcome">View code <span aria-hidden="true">↗</span></a></div>
   </div>
-  <figure class="explorer" aria-labelledby="figure-title">
-    <figcaption><p class="eyebrow">Draft allocation</p><h2 id="figure-title">Where the draft goes</h2></figcaption>
-    <p>Each column shows how many steps the drafter prepares if the target accepts that many tokens.</p>
+  <figure class="round">
+    <figcaption><span class="eyebrow">Inside one decoding round</span><h2>Two guesses survive</h2></figcaption>
+    <p>Suppose a small model is completing “The train…”</p>
+    <div class="token-line"><b>Draft proposes</b><div><span>leaves</span> <span>at</span> <del>noon</del></div></div>
+    <div class="token-line"><b>Target commits</b><div><span>leaves</span> <span>at</span> <ins>dawn</ins></div></div>
+    <p class="round-question">What follows “dawn”?</p>
+    <p>The accepted prefix has length <strong>two</strong>. If the drafter already prepared a continuation for that position and correction, the next round can use it.</p>
+    <small>Illustrative word-level example. The engine compares token IDs.</small>
+  </figure>
+</section>
+<div class="article-index"><nav class="wrap" aria-label="Article sections"><a href="#approach">Why speculate?</a><a href="#results">The timing puzzle</a><a href="#allocation">The depth budget</a><a href="#transfer">The transfer</a><a href="#lessons">What carries over?</a></nav></div>
+<section class="wrap chapter" id="approach">
+  <div class="section-title"><p class="eyebrow accent">The starting point</p><h2>Why guess seven tokens ahead?</h2></div>
+  <div class="copy">
+    <p>A language model usually generates one token, appends it, and runs again. For a single request, our Qwen3-8B target spent much of each pass reading its weights from GPU memory. A profiling run put numbers on the opportunity: generating one token took <strong>23.1 ms</strong>, while checking a block of seven took <strong>22.2 ms</strong>. If a cheaper model can guess several tokens correctly, the target can accept them in one trip through its weights.</p>
+    <p>Ordinary speculative decoding alternates between guessing and checking. <em>Speculative Speculative Decoding</em> (SSD) puts our Qwen3-0.6B drafter on a second L40S GPU. While GPU 0 checks the current block, GPU 1 guesses what GPU 0 might ask for next. In the train example, “dawn” after two accepted tokens is one possible outcome. The drafter stores continuations for several such outcomes in a cache. A miss sends it back to drafting on demand.</p>
+    <table class="bench"><caption>Mean time to generate 256 tokens per request</caption><thead><tr><th scope="col">Method</th><th scope="col">GPUs</th><th scope="col">Time</th></tr></thead><tbody>
+    <tr><th scope="row">Target alone</th><td>1</td><td>6.271 s</td></tr><tr><th scope="row">Draft, then verify</th><td>1</td><td>3.161 s</td></tr><tr><th scope="row">Complete SSD</th><td>2</td><td>2.208 s</td></tr></tbody></table>
+    <p>That 2.84× advantage over the target alone comes from the existing SSD method and a second GPU. Our project starts at the bottom row. With both GPUs already working, can we beat a tuned SSD that waits for each complete draft?</p>
+    <details><summary>How we made the comparison fair</summary><p>We ported the target attention path to the L40S with a split-KV Triton kernel. BF16 rounding sometimes changed a greedy choice when the shape of the target pass changed, so we used a shared fixed-shape target computation for the reference and speculative methods. We checked the resulting token IDs against that reference.</p><p>For the broad baseline we tuned on 24 prompts, then measured 75 held-out prompts, balanced across chat, code, and document tasks, over five rounds. Each request included prompt processing and the final GPU wait. The later depth and transport studies used smaller comparison sets and their own paired controls.</p></details>
+  </div>
+</section>
+<section class="wrap chapter" id="results">
+  <div class="section-title"><p class="eyebrow accent">Experiment 1 · Timing</p><h2>Five tokens were ready. Should we send them?</h2></div>
+  <div class="copy">
+    <p>In our October trace, the target waited <strong>9.2 ms</strong> on an average cache hit, and <strong>30.0 ms</strong> on a miss. In 155 of 166 hits, exactly five of seven draft steps had already finished when the target asked. Sending five immediately looked like an easy win.</p>
+    <p>We built two ways to publish a prefix. One let the current GPU step finish before replying. The other recorded a CUDA event after each step and copied the deepest completed prefix into its own buffer. That let the target start checking a stable copy while already-queued draft work finished safely. We charged both methods for any leftover work at the end of the request.</p>
+    <figure class="timing"><figcaption><strong>When the target asks for the next block</strong><span>Mean spans on the tuned backend, aligned at start for comparison</span></figcaption>
+      <div class="lane"><span>Target checks</span><i style="--span:55%">≈27.5 ms</i></div>
+      <div class="lane"><span>7-step draft</span><i style="--span:55%">≈27.5 ms</i></div>
+      <div class="lane"><span>10-step draft</span><i class="long" style="--span:90%">≈45 ms</i></div>
+      <small>The longer draft leaves roughly 17.5 ms of work beyond verification.</small>
+    </figure>
+    <p>The tuned seven-step drafter and verifier finished together. <strong>Zero of 167 traced rounds</strong> had an unfinished draft tail at handoff. Waiting for a complete draft took 2.204 s per request. The two early handoffs took 2.224 s and 2.223 s. We had added readiness checks and copying to a path that could already deliver the whole block.</p>
+    <p>At ten draft steps, overlap did cut latency by 12–23% against a complete <em>ten-step</em> draft across the tested context lengths. Even that improved configuration remained slower than complete seven-step SSD. Choosing the baseline changed the conclusion.</p>
+  </div>
+</section>
+<section class="wrap chapter" id="allocation">
+  <div class="section-title"><p class="eyebrow accent">Experiment 2 · Allocation</p><h2>Which guesses deserve seven steps?</h2></div>
+  <div class="copy">
+    <p>Seven draft tokens give the target eight possible stopping positions, from accepting none to accepting all seven. Our complete cache prepared three recovery candidates at every position and extended each by seven steps. That is <strong>8 × 3 × 7 = 168 draft rows</strong>. Only one continuation can be used.</p>
+    <p>Suppose we can spend just 120 rows. Giving every candidate five steps is simple. Another option is to keep seven steps for the highest-ranked candidate at every position and give the other two four each. Both cut work, but also shorten some continuations the target frequently uses.</p>
+    <p>We instead counted where verification stopped on tuning prompts. We assigned three steps to rare positions, then spent the remaining budget on positions that produced more hits. The schedule stayed fixed during evaluation. Toggle between policies to see where those rows went.</p>
+    <figure class="explorer" aria-labelledby="figure-title">
+    <figcaption><p class="eyebrow">Draft allocation</p><h2 id="figure-title">Try three depth budgets</h2></figcaption>
+    <p>Choose a policy to see the continuation prepared at each acceptance position. Uniform and weighted both spend 120 rows.</p>
     <div class="controls" role="group" aria-label="Compare depth policies" hidden>
       <button type="button" data-policy="weighted" aria-pressed="true">Weighted</button>
       <button type="button" data-policy="uniform" aria-pressed="false">Uniform</button>
@@ -43,31 +87,25 @@
     <div class="chart-foot" aria-live="polite"><span class="sr" id="depth-text">Position-weighted depths from positions zero to seven are 3, 3, 6, 7, 7, 7, 4, 3.</span><strong id="rows">120 draft rows</strong><span id="effect">3.6% lower latency</span></div>
     <p class="chart-note">Three recovery candidates per position. Latency is relative to complete SSD.</p>
   </figure>
-</section>
-<section class="band"><div class="wrap findings" aria-label="Key results">
-  <div><strong>3.6<span>%</span></strong><p>lower latency with position-weighted depths</p></div>
-  <div><strong>50 <span>ms</span></strong><p>less target wait with a token-only handoff</p></div>
-  <div><strong>0 <span>/ 167</span></strong><p>tuned rounds with an unfinished draft tail in our trace</p></div>
-</div></section>
-<section class="wrap chapter" id="approach">
-  <div class="section-title"><p class="eyebrow accent">The approach</p><h2>What is the target waiting for?</h2></div>
-  <div class="copy">
-    <p>In speculative decoding, a small model proposes a run of tokens. A larger target checks them in one pass and keeps the matching prefix. <em>Speculative Speculative Decoding</em> (SSD) gives the drafter a second GPU. While the target verifies one round, the drafter prepares continuations for several possible outcomes of that round. A cache hit means the next draft is already underway.</p>
-    <p>In an early trace, five of seven draft steps were ready in <strong>155 of 166 cache-hit rounds</strong> when the target asked. Could handing over those five save time? We also tested two other ways to shorten the wait: spending more draft steps at common acceptance positions and transferring fewer bytes between GPUs.</p>
-    <aside class="setup"><h3>Experimental setup</h3><p>Qwen3-8B target and Qwen3-0.6B drafter on two NVIDIA L40S GPUs connected over PCIe. We decoded one request at a time, checked outputs against a shared greedy reference, and timed each request from prompt processing through the final GPU wait.</p></aside>
+    <figure class="result-figure"><a href="figures/depth-allocation.png"><img src="figures/depth-allocation.png" width="1512" height="657" alt="For 256 output tokens, mean request latency was 2.126 seconds for weighted depths, 2.205 for complete SSD, 2.291 for ranked, 2.320 for uniform, and 2.395 for reversed positions."></a><figcaption>15 prompts × five paired rounds. Every alternative to complete SSD uses 120 draft rows. Lower is faster.</figcaption></figure>
+    <p>The weighted schedule cut latency by <strong>3.60%</strong> (paired 95% interval, 3.37–3.84%). The target waited 333 ms per request, down from 428 ms, while still committing about 3.9 tokens per check. Reversing which positions received the long continuations made latency <strong>8.6% worse</strong>. That reversal is our strongest evidence that placement mattered: it preserved both the budget and the set of depths.</p>
+    <details><summary>What happened when we changed the number of candidates?</summary><p>In a separate 15-prompt, three-round comparison, four candidates with depths [7, 5, 4, 4] reduced latency by 3.4%. Two candidates with depths [6, 4] reduced it by 3.2%. Both were compared with a fresh complete seven-step, three-candidate control. The shorter run leaves a five-round repeat as follow-up work.</p></details>
   </div>
 </section>
-<section class="wrap chapter" id="results">
-  <div class="section-title"><p class="eyebrow accent">The results</p><h2>Three changes to the handoff</h2></div>
+<section class="wrap chapter" id="transfer">
+  <div class="section-title"><p class="eyebrow accent">Experiment 3 · Transport</p><h2>What actually has to cross PCIe?</h2></div>
   <div class="copy">
-    <h3>Hand over a prefix early</h3>
-    <p>On 75 chat, code, and document prompts over five paired rounds, complete SSD took <strong>2.204 s</strong> per request. Waiting for the current draft step before handing over took 2.224 s. Copying a stable prefix while the drafter continued took 2.223 s. At the tuned depth of seven, drafting and verification each took about 27.5 ms per round. The readiness checks added overhead even when the draft had already finished.</p>
-    <h3>Spend depth where verification usually stops</h3>
-    <p>We used acceptance counts from tuning prompts to assign depths from three to seven. That cut the draft budget from 168 to 120 rows. Across 15 comparison prompts and five paired rounds, target wait fell from <strong>428 to 333 ms</strong> while the target still committed about 3.9 tokens per verification. Reversing the allocation increased latency by 8.6% with the same budget.</p>
-    <figure class="result-figure"><a href="figures/depth-allocation.png"><img src="figures/depth-allocation.png" width="1512" height="657" alt="Mean request latency in seconds: weighted 2.126, complete 2.205, ranked 2.291, uniform 2.320, reversed 2.395."></a><figcaption>Fixed 256-token outputs. Complete SSD uses 168 draft rows. Each alternative uses 120.</figcaption></figure>
-    <h3>Send only what the target uses</h3>
-    <p>Greedy verification compares proposed token IDs with the target’s choices. Dropping the drafter’s full vocabulary scores from the transfer cut target wait from 387 to 337 ms. On 15 reused prompts, mean latency fell <strong>2.66%</strong> for fixed 256-token outputs and <strong>2.94%</strong> when generation could stop naturally. The output tokens still matched the reference.</p>
-    <aside class="takeaway"><h3>What we learned</h3><p>A partial draft helps when the target would otherwise have to wait for the rest. On this GPU pair, the gains came from keeping longer continuations at useful positions and sending fewer bytes. Each gain was measured separately and fell short of our 10% goal. Testing both changes together on fresh prompts is the next experiment.</p></aside>
+    <p>Return to “noon” and “dawn.” To check a greedy prediction, the target needs the ID for “noon” and its own preferred ID. Our original handoff also sent the drafter’s scores for the whole vocabulary. The drafter needs those scores locally to pick a token. The target never reads them in this greedy comparison.</p>
+    <p>We kept complete drafts, then changed their payload to token IDs and metadata. Across 15 reused prompts, target waiting fell by <strong>50 ms</strong> per fixed-length request. The target did the same verification work and every accepted output matched the reference.</p>
+    <table class="bench"><caption>Whole-request time with the lighter handoff</caption><thead><tr><th scope="col">Output rule</th><th scope="col">Original</th><th scope="col">IDs only</th><th scope="col">Reduction</th></tr></thead><tbody>
+    <tr><th scope="row">Fixed 256 tokens</th><td>2.094 s</td><td>2.038 s</td><td>2.66%</td></tr><tr><th scope="row">Natural stop, up to 256</th><td>1.884 s</td><td>1.828 s</td><td>2.94%</td></tr></tbody></table>
+    <p>The fixed-length reduction had a paired 95% interval of 2.27–2.98%. A separate service thread seemed like another way to save time, but its 2.194 s mean was slower than the original handoff. Sending less data was the change worth keeping in this setup.</p>
+  </div>
+</section>
+<section class="wrap chapter" id="lessons">
+  <div class="section-title"><p class="eyebrow accent">What we learned</p><h2>Follow one request to the finish</h2></div>
+  <div class="copy"><p>The first trace answered a narrow question: was part of the draft ready? The experiment we needed asked a different one: <em>how much sooner would the whole request finish if we used that part?</em> At the tuned depth, a partial reply bought no time. A better-placed draft and a smaller reply each did.</p>
+    <p>Our goal was 10% lower latency than tuned complete SSD. Our best position policy reached 3.6% on a small comparison set. The token-only result came from a separate experiment, so adding the percentages would overstate what we measured. The next test is to combine both changes, retune, and repeat on fresh prompts. The evidence here covers one Qwen model pair, two PCIe-connected L40S GPUs, batch size one, and greedy decoding.</p>
   </div>
 </section>
 <section class="wrap chapter" id="materials">
@@ -87,6 +125,9 @@
     </li>
     <li><a href="https://github.com/i-am-space/AnytimeOutcome"><strong>Source code</strong><span>GitHub ↗</span></a></li>
     <li><a href="https://github.com/i-am-space/AnytimeOutcome/blob/main/profiling/README.md"><strong>Run the benchmarks</strong><span>Guide ↗</span></a></li>
+    <li><a href="https://github.com/i-am-space/AnytimeOutcome/blob/main/docs/perf_analysis.md"><strong>Profiling report and original GPU traces</strong><span>Evidence ↗</span></a></li>
+    <li><a href="https://github.com/i-am-space/AnytimeOutcome/blob/main/docs/prefix_publication.md"><strong>How the stable-prefix handoff works</strong><span>Design ↗</span></a></li>
+    <li><a href="https://github.com/tanishqkumar/ssd"><strong>Upstream SSD implementation</strong><span>GitHub ↗</span></a></li>
   </ul>
 </section>
 </main>

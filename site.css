@@ -108,3 +108,51 @@ footer .wrap { font-size: .8rem; color: var(--muted); }
   .findings p { margin: 0; }
   footer .wrap { flex-wrap: wrap; gap: 2px 12px; }
 }
+
+/* Article figures and measured comparisons */
+.hero h1 { max-width: 12ch; font-size: clamp(3.35rem, 5.9vw, 5.8rem); line-height: .99; }
+.project-name { margin: 1.35rem 0 0; font-weight: 680; }
+.byline { margin: .2rem 0; }
+.round { margin: 0; padding: clamp(20px, 3.3vw, 44px); background: #183a32; color: #f6f7eb; border-radius: 6px; }
+.round .eyebrow { color: #c0d6be; }
+.round h2 { margin: .2em 0; font-size: clamp(2.2rem, 3.2vw, 3.1rem); line-height: 1.1; letter-spacing: -.04em; }
+.round p { color: #dce8da; margin: .75rem 0 1.25rem; }
+.round small { color: #ccdacb; font-size: .75rem; }
+.token-line { padding: .65rem 0; border-top: 1px solid #567365; }
+.token-line b { display: block; margin-bottom: .35rem; font: .72rem var(--mono); color: #d6e5d5; }
+.token-line span, .token-line ins, .token-line del { display: inline-block; margin: 2px 0; background: #dfebd4; color: #253e32; padding: .16em .48em; border-radius: 3px; font: 590 1.05rem/1.5 var(--mono); }
+.token-line del { background: #f2d4ba; color: #703b25; }
+.token-line ins { background: #f2e5ae; color: #554318; }
+.round .round-question { color: white; font: 1.55rem var(--serif); margin: .8em 0 -.25em; }
+.article-index { border-block: 1px solid var(--line); background: #eceee2; }
+.article-index nav { padding-block: 15px; gap: 10px 28px; }
+.chapter { grid-template-columns: minmax(0, .8fr) minmax(0, 1.8fr); }
+.copy { min-width: 0; font-size: 1.065rem; line-height: 1.65; }
+.copy > p + p { margin-top: .95em; }
+.bench { width: 100%; border-collapse: collapse; margin: 1.6rem 0; font-size: .93rem; font-variant-numeric: tabular-nums; }
+.bench caption, .timing figcaption strong { text-align: left; color: #203d33; font-weight: 680; }
+.bench caption { padding: .7rem 0; }
+.bench td, .bench th { border-bottom: 1px solid var(--line); padding: .55em .65em; text-align: right; }
+.bench th:first-child { text-align: left; }
+.bench thead { background: #e7ecdf; }
+.bench tbody th { font-weight: 500; }
+details { border-block: 1px solid var(--line); padding: .8rem .2rem; font-size: .95rem; }
+details summary { cursor: pointer; font-weight: 640; color: #315943; }
+details[open] summary { margin-bottom: .8rem; }
+.timing { margin: 1.6rem 0; padding: clamp(14px, 2.5vw, 28px); background: #e8ecdf; border-radius: 5px; }
+.timing figcaption span, .timing small { display: block; color: var(--muted); font-size: .82rem; }
+.timing figcaption { margin-bottom: 1rem; }
+.lane { display: grid; grid-template-columns: 7em 1fr; align-items: center; margin: .45rem 0; }
+.lane span { font-size: .84rem; }
+.lane i { display: block; width: var(--span); min-width: 4.5em; padding: .25em .45em; color: white; background: #315f4f; font: .78rem/1.4 var(--mono); text-align: right; white-space: nowrap; }
+.lane i.long { background: #905033; }
+.timing small { margin-top: .8rem; }
+.copy .explorer { margin-top: 1.5rem; }
+.copy .explorer p { margin-bottom: .5rem; }
+.copy .explorer figcaption h2 { font-size: 2.1rem; }
+@media (max-width:780px) { .chapter { grid-template-columns: minmax(0,1fr); } }
+@media (max-width:520px) {
+  .bench { font-size: .79rem; }
+  .bench td, .bench th { padding-inline: .28em; }
+  .article-index nav { gap: 5px 15px; }
+}
