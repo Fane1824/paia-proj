@@ -35,7 +35,7 @@
     <small>Illustrative word-level example. The engine compares token IDs.</small>
   </figure>
 </section>
-<div class="article-index"><nav class="wrap" aria-label="Article sections"><a href="#approach">Why speculate?</a><a href="#results">The timing puzzle</a><a href="#allocation">The depth budget</a><a href="#transfer">The transfer</a><a href="#lessons">What carries over?</a></nav></div>
+<div class="article-index"><nav class="wrap" aria-label="Article sections"><a href="#approach">Why speculate?</a><a href="#related-work">Related work</a><a href="#measurement">Measurement</a><a href="#results">The timing puzzle</a><a href="#allocation">The depth budget</a><a href="#transfer">The transfer</a><a href="#lessons">What carries over?</a><a href="#references">References</a></nav></div>
 <section class="wrap chapter" id="approach">
   <div class="section-title"><p class="eyebrow accent">The starting point</p><h2>Why guess seven tokens ahead?</h2></div>
   <div class="copy">
@@ -44,7 +44,31 @@
     <table class="bench"><caption>Mean time to generate 256 tokens per request</caption><thead><tr><th scope="col">Method</th><th scope="col">GPUs</th><th scope="col">Time</th></tr></thead><tbody>
     <tr><th scope="row">Target alone</th><td>1</td><td>6.271 s</td></tr><tr><th scope="row">Draft, then verify</th><td>1</td><td>3.161 s</td></tr><tr><th scope="row">Complete SSD</th><td>2</td><td>2.208 s</td></tr></tbody></table>
     <p>That 2.84× advantage over the target alone comes from the existing SSD method and a second GPU. Our project starts at the bottom row. With both GPUs already working, can we beat a tuned SSD that waits for each complete draft?</p>
-    <details><summary>How we made the comparison fair</summary><p>We ported the target attention path to the L40S with a split-KV Triton kernel. BF16 rounding sometimes changed a greedy choice when the shape of the target pass changed, so we used a shared fixed-shape target computation for the reference and speculative methods. We checked the resulting token IDs against that reference.</p><p>For the broad baseline we tuned on 24 prompts, then measured 75 held-out prompts, balanced across chat, code, and document tasks, over five rounds. Each request included prompt processing and the final GPU wait. The later depth and transport studies used smaller comparison sets and their own paired controls.</p></details>
+
+  </div>
+</section>
+<section class="wrap chapter" id="related-work">
+  <div class="section-title"><p class="eyebrow accent">Related work</p><h2>What changes when both models are already busy?</h2></div>
+  <div class="copy">
+    <h3>Checking a guess can be cheaper than generating it</h3>
+    <p>Leviathan, Kalman, and Matias showed how a large model can score a short proposal in parallel and still generate text with its original distribution. Chen and colleagues independently developed speculative sampling with a rejection and correction rule. These papers explain why speculation is possible even when the small model sometimes guesses wrong. They also establish an important boundary for our last experiment: a sampling verifier can need the draft probability at a token, whereas our greedy verifier only asks whether two token IDs agree. <span class="cites"><a aria-label="Reference 1" href="#paper-1">[1]</a> <a aria-label="Reference 2" href="#paper-2">[2]</a></span></p>
+    <h3>Where should a drafter branch?</h3>
+    <p>SpecInfer represents several candidate sequences as a tree, sharing their common prefixes, and verifies the alternatives in parallel. EAGLE-2 uses the drafter’s confidence to grow a different tree for each context. OPT-Tree explicitly searches for a tree that maximizes the expected number of accepted tokens in a decoding step. All three make a case for spending a finite draft budget unevenly. <span class="cites"><a aria-label="Reference 3" href="#paper-3">[3]</a> <a aria-label="Reference 4" href="#paper-4">[4]</a> <a aria-label="Reference 5" href="#paper-5">[5]</a></span></p>
+    <p>There are two different trees to picture here. A verification tree gives the target alternatives to check <em>now</em>. In our experiment the target is already checking its block. The second GPU has to decide what to prepare for the <em>next</em> round, before it knows how many current tokens will survive or which correction the target will choose. We can give the same continuation budget to frequent or rare stopping positions and directly measure the cost of guessing the placement wrong.</p>
+    <h3>What can run during verification?</h3>
+    <p>SwiftSpec separates drafting and verification so that each can use its own compute resources. Its parallel tree generation and cache management address the practical cost of keeping those stages in flight. Kumar, Dao, and May’s SSD paper is the direct ancestor of our implementation. Their Saguaro algorithm predicts possible verification outcomes and caches the draft that each outcome would need. It supplies the two-GPU overlap in our baseline. Our question begins when the target asks that cache for a reply: how much of the draft is ready, who can read it safely, and what needs to cross the link? <span class="cites"><a aria-label="Reference 6" href="#paper-6">[6]</a> <a aria-label="Reference 7" href="#paper-7">[7]</a></span></p>
+    <h3>How long a prefix is worth checking?</h3>
+    <p>DSpark estimates how far a proposed block is likely to survive and uses a measured throughput profile to choose its verification length. This connects to our timing result: a short prefix can have high acceptance and still be a poor use of a target pass. Our published-prefix experiment adds another cost. Once the target asks, the drafter may have later steps already running, and their buffers cannot be reused until that work finishes. We measured that cost through the end of the request. <span class="cites"><a aria-label="Reference 8" href="#paper-8">[8]</a></span></p>
+    <p><strong>What we actually compared.</strong> The external papers explain the design choices. Our measured controls were target-only decoding, synchronous speculative decoding, and complete SSD on our own executor. The 3.6% result compares two policies on that same SSD executor and GPU pair. A head-to-head ranking against EAGLE-2, SwiftSpec, or DSpark would require running those systems under a matched workload.</p>
+  </div>
+</section>
+<section class="wrap chapter" id="measurement">
+  <div class="section-title"><p class="eyebrow accent">Measurement</p><h2>What counts as the same answer?</h2></div>
+  <div class="copy">
+    <p>A speed comparison gets harder to interpret if the two engines start generating different text. That happened during our port to the L40S. On one document prompt, the target running alone scored its two leading candidates <strong>29.125 and 29.000</strong>. Checking the same history in a group produced <strong>29.000 and 29.000</strong>. The greedy tie-break chose the other token. From that point on the engines were timing different continuations.</p>
+    <p>We replayed the grouped schedule using only the target and reproduced the tie on that prompt. This narrowed the diagnosis to the numerical execution path. We used shared target arithmetic across all three engines, including padding target projections to the same 16-row shape, and compared the actual output token IDs. Sixteen rows describe the matrix operation inside the GPU. The benchmark still serves one request at a time.</p>
+    <p>We tuned baseline settings on 24 prompts, then measured 75 held-out prompts split evenly among chat, code, and documents over five paired rounds. We measured from prompt processing through final GPU completion. The depth and handoff studies below use smaller prompt sets and fresh controls. That is why complete SSD can average 2.208 seconds in the broad baseline and 2.094 seconds in the transport study. Each percentage belongs with its own control.</p>
+    <p>First-token latency tells a different part of the story. On the broad fixed-length benchmark, the target alone first delivered output at 49.8 ms on average, compared with 96.4 ms for complete SSD. SSD still finished the 256-token response much sooner. Someone waiting for the first visible word and someone waiting for a complete code block would experience different benefits. <a href="slides/evaluation-2.pptx">Evaluation 2 measurements</a>.</p>
   </div>
 </section>
 <section class="wrap chapter" id="results">
@@ -89,6 +113,11 @@
   </figure>
     <figure class="result-figure"><a href="figures/depth-allocation.png"><img src="figures/depth-allocation.png" width="1512" height="657" alt="For 256 output tokens, mean request latency was 2.126 seconds for weighted depths, 2.205 for complete SSD, 2.291 for ranked, 2.320 for uniform, and 2.395 for reversed positions."></a><figcaption>15 prompts × five paired rounds. Every alternative to complete SSD uses 120 draft rows. Lower is faster.</figcaption></figure>
     <p>The weighted schedule cut latency by <strong>3.60%</strong> (paired 95% interval, 3.37–3.84%). The target waited 333 ms per request, down from 428 ms, while still committing about 3.9 tokens per check. Reversing which positions received the long continuations made latency <strong>8.6% worse</strong>. That reversal is our strongest evidence that placement mattered: it preserved both the budget and the set of depths.</p>
+    <h3>Does the gain survive a different stopping rule?</h3>
+    <p>We chose the schedule on fixed-length tuning runs and kept it frozen. When the target could end a response naturally, up to the same 256-token cap, the overall latency reduction was 3.40%. Code showed the largest reduction under both stopping rules.</p>
+    <table class="bench"><caption>Mean latency reduction from position-weighted depths versus complete SSD</caption><thead><tr><th scope="col">Prompt family</th><th scope="col">Fixed 256 tokens</th><th scope="col">Natural stop</th></tr></thead><tbody>
+    <tr><th scope="row">Chat</th><td>3.10%</td><td>2.82%</td></tr><tr><th scope="row">Code</th><td>4.68%</td><td>4.30%</td></tr><tr><th scope="row">Documents</th><td>3.47%</td><td>3.34%</td></tr></tbody></table>
+    <p>Each family contains five distinct comparison prompts. Running each one five times improves our estimate of its runtime, but it still leaves only five examples of the family. A new set of code prompts would be a better test of the apparent code advantage than a sixth run of the same five. <a href="slides/unequal-depth-report.pdf#page=5">Full results and paired intervals</a>.</p>
     <details><summary>What happened when we changed the number of candidates?</summary><p>In a separate 15-prompt, three-round comparison, four candidates with depths [7, 5, 4, 4] reduced latency by 3.4%. Two candidates with depths [6, 4] reduced it by 3.2%. Both were compared with a fresh complete seven-step, three-candidate control. The shorter run leaves a five-round repeat as follow-up work.</p></details>
   </div>
 </section>
@@ -129,6 +158,19 @@
     <li><a href="https://github.com/i-am-space/AnytimeOutcome/blob/main/docs/prefix_publication.md"><strong>How the stable-prefix handoff works</strong><span>Design ↗</span></a></li>
     <li><a href="https://github.com/tanishqkumar/ssd"><strong>Upstream SSD implementation</strong><span>GitHub ↗</span></a></li>
   </ul>
+</section>
+<section class="wrap chapter" id="references">
+  <div class="section-title"><p class="eyebrow accent">Further reading</p><h2>References</h2></div>
+  <ol class="papers">
+    <li id="paper-1"><a href="https://proceedings.mlr.press/v202/leviathan23a.html">Fast Inference from Transformers via Speculative Decoding</a><small>Yaniv Leviathan, Matan Kalman, and Yossi Matias · ICML 2023</small></li>
+    <li id="paper-2"><a href="https://arxiv.org/abs/2302.01318">Accelerating Large Language Model Decoding with Speculative Sampling</a><small>Charlie Chen et al. · 2023</small></li>
+    <li id="paper-3"><a href="https://arxiv.org/abs/2305.09781">SpecInfer: Accelerating Generative Large Language Model Serving with Tree-based Speculative Inference and Verification</a><small>Xupeng Miao et al. · ASPLOS 2024</small></li>
+    <li id="paper-4"><a href="https://aclanthology.org/2024.emnlp-main.422/">EAGLE-2: Faster Inference of Language Models with Dynamic Draft Trees</a><small>Yuhui Li et al. · EMNLP 2024</small></li>
+    <li id="paper-5"><a href="https://aclanthology.org/2025.tacl-1.8/">OPT-Tree: Speculative Decoding with Adaptive Draft Tree Structure</a><small>Jikai Wang et al. · TACL 2025</small></li>
+    <li id="paper-6"><a href="https://arxiv.org/abs/2506.11309">SwiftSpec: Ultra-Low Latency LLM Decoding by Scaling Asynchronous Speculative Decoding</a><small>Ziyi Zhang et al. · 2025</small></li>
+    <li id="paper-7"><a href="https://arxiv.org/abs/2603.03251">Speculative Speculative Decoding</a><small>Tanishq Kumar, Tri Dao, and Avner May · 2026</small></li>
+    <li id="paper-8"><a href="https://arxiv.org/abs/2607.05147">DSpark: Confidence-Scheduled Speculative Decoding with Semi-Autoregressive Generation</a><small>Xin Cheng et al. · 2026</small></li>
+  </ol>
 </section>
 </main>
 <footer><div class="wrap">IIIT Hyderabad <span>Programming AI Accelerators · December 2026</span></div></footer>

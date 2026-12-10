@@ -156,3 +156,10 @@ details[open] summary { margin-bottom: .8rem; }
   .bench td, .bench th { padding-inline: .28em; }
   .article-index nav { gap: 5px 15px; }
 }
+.cites { white-space: nowrap; font: .78em var(--mono); }
+.cites a, .papers a { color: #315943; text-underline-offset: .16em; }
+.papers { margin: 0; padding-left: 2rem; }
+.papers li { padding: .65rem 0 .65rem .3rem; border-bottom: 1px solid var(--line); scroll-margin: 1.5rem; }
+.papers li::marker { color: var(--accent); font-family: var(--mono); }
+.papers li:target { background: #e8ecdf; }
+.papers small { display: block; color: var(--muted); margin-top: .15rem; }
